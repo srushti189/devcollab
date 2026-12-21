@@ -104,7 +104,11 @@ function AuthPage({ onAuth }) {
 /* ───────────── Dashboard ───────────── */
 function Dashboard({ user, projects, open, onNew }) {
   const [d, setD] = useState(null);
-  useEffect(() => { api('/dashboard').then(setD).catch(() => {}); }, [projects]);
+  const [dashboardErr, setDashboardErr] = useState('');
+  useEffect(() => {
+    setDashboardErr('');
+    api('/dashboard').then(setD).catch((e) => setDashboardErr(e.message));
+  }, [projects]);
   const hour = new Date().getHours();
   return (
     <div className="page col" style={{ gap: 22 }}>
@@ -128,18 +132,23 @@ function Dashboard({ user, projects, open, onNew }) {
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', alignItems: 'start' }}>
         <div className="card col">
           <h2>My next tasks</h2>
+          {dashboardErr && <div className="err" role="alert">Could not load your task summary: {dashboardErr}</div>}
           {d?.myTasks.length ? d.myTasks.map((t) => (
             <button key={t._id} className="task" onClick={() => open(t.project._id)}>
               <div className="row"><b className="grow">{t.title}</b><span className={`tag ${t.priority}`}>{t.priority}</span></div>
               <div className="row small muted"><span className="grow">{t.project.name}</span>
                 {t.dueDate && <span className={isLate(t) ? 'late' : ''}>Due {fmtDate(t.dueDate)}</span>}</div>
             </button>
-          )) : <div className="muted">Nothing assigned to you. Pick a task on a project board to get started.</div>}
+          )) : dashboardErr ? null : d ? <div className="muted">Nothing assigned to you. Open a project board and pick a task to get started.</div> : <div className="muted" role="status">Loading your tasks…</div>}
         </div>
 
         <div className="col">
           <h2>Projects</h2>
-          {projects.length === 0 && <div className="card muted">No projects yet. Create one to invite your team.</div>}
+          {projects.length === 0 && <div className="card col">
+            <b>Your workspace starts with a project</b>
+            <div className="muted">Create a project, invite a teammate from its Team tab, then add tasks, snippets, and a discussion.</div>
+            <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={onNew}>Create your first project</button>
+          </div>}
           {projects.map((p) => (
             <button key={p._id} className="card proj" onClick={() => open(p._id)}>
               <div className="row"><h3 className="grow">{p.name}</h3><span className="tag">{p.myRole}</span></div>
@@ -482,13 +491,19 @@ function App() {
   const [ready, setReady] = useState(false);
   const [view, setView] = useState({ page: 'dashboard' });
   const [projects, setProjects] = useState([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsErr, setProjectsErr] = useState('');
   const [notes, setNotes] = useState([]);
   const [toasts, setToasts] = useState([]);
   const [socket, setSocket] = useState(null);
   const [showNew, setShowNew] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
 
-  const loadProjects = useCallback(() => api('/projects').then(setProjects).catch(() => {}), []);
+  const loadProjects = useCallback(() => {
+    setProjectsLoading(true);
+    setProjectsErr('');
+    return api('/projects').then(setProjects).catch((e) => setProjectsErr(e.message)).finally(() => setProjectsLoading(false));
+  }, []);
 
   useEffect(() => {
     if (!localStorage.getItem('dc_token')) return setReady(true);
@@ -526,6 +541,9 @@ function App() {
         <div className="brand">DevCollab</div>
         <button className={`nav ${view.page === 'dashboard' ? 'on' : ''}`} onClick={() => setView({ page: 'dashboard' })}>Dashboard</button>
         <div className="label">Projects</div>
+        {projectsLoading && <div className="nav small muted" role="status">Loading projects…</div>}
+        {!projectsLoading && projectsErr && <div className="nav small err" role="alert">Projects unavailable. Use Dashboard to retry.</div>}
+        {!projectsLoading && !projectsErr && projects.length === 0 && <div className="nav small muted">No projects yet</div>}
         {projects.map((p) => (
           <button key={p._id} className={`nav ${view.id === p._id ? 'on' : ''}`} onClick={() => setView({ page: 'project', id: p._id })}>
             <span className="grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
@@ -558,6 +576,8 @@ function App() {
           <span className="small">{user.name}</span>
           <button className="btn sm" onClick={logout}>Sign out</button>
         </header>
+
+        {projectsErr && <div className="page" style={{ paddingBottom: 0 }}><div className="err" role="alert">Could not load projects: {projectsErr} <button className="btn sm" onClick={loadProjects}>Retry</button></div></div>}
 
         {view.page === 'dashboard'
           ? <Dashboard user={user} projects={projects} open={(id) => setView({ page: 'project', id })} onNew={() => setShowNew(true)} />
