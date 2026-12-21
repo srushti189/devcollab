@@ -61,6 +61,26 @@ npm run client
 
 Open `http://localhost:5173`. The API runs at `http://localhost:5000`.
 
+### Environment variables (`server/.env`)
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `MONGO_URI` | yes | `mongodb://127.0.0.1:27017/devcollab` | MongoDB connection string |
+| `JWT_SECRET` | yes | insecure dev value | Secret used to sign login tokens |
+| `PORT` | no | `5000` | API port |
+| `CLIENT_URL` | no | `http://localhost:5173` | Client address allowed by CORS (comma-separated) |
+
+### Check the backend
+
+- `http://localhost:5000/api/health` should return `{"ok":true,"db":"connected"}`.
+- With the server running, run the API smoke test in another terminal:
+
+```bash
+npm run smoke
+```
+
+If startup fails with `MongoDB connection failed`, make sure MongoDB is running and `MONGO_URI` is correct.
+
 ## Main features
 
 - JWT registration and login
