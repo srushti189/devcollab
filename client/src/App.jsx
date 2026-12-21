@@ -110,10 +110,13 @@ function AuthPage({ onAuth }) {
 function Dashboard({ user, projects, open, onNew }) {
   const [d, setD] = useState(null);
   const [dashboardErr, setDashboardErr] = useState('');
-  useEffect(() => {
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const loadDashboard = useCallback(() => {
+    setDashboardLoading(true);
     setDashboardErr('');
-    api('/dashboard').then(setD).catch((e) => setDashboardErr(e.message));
-  }, [projects]);
+    return api('/dashboard').then(setD).catch((e) => setDashboardErr(e.message)).finally(() => setDashboardLoading(false));
+  }, []);
+  useEffect(() => { loadDashboard(); }, [projects, loadDashboard]);
   const hour = new Date().getHours();
   return (
     <div className="page col" style={{ gap: 22 }}>
@@ -125,7 +128,7 @@ function Dashboard({ user, projects, open, onNew }) {
         <button className="btn primary" onClick={onNew}>New project</button>
       </div>
 
-      {d && (
+      {d && !dashboardErr && (
         <div className="grid g4">
           <div className="card stat"><b>{d.stats.todo + d.stats.in_progress + d.stats.review}</b><span className="muted">Open tasks assigned to you</span></div>
           <div className="card stat"><b>{d.stats.in_progress}</b><span className="muted">In progress</span></div>
@@ -137,14 +140,14 @@ function Dashboard({ user, projects, open, onNew }) {
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', alignItems: 'start' }}>
         <div className="card col">
           <h2>My next tasks</h2>
-          {dashboardErr && <div className="err" role="alert">Could not load your task summary: {dashboardErr}</div>}
-          {d?.myTasks.length ? d.myTasks.map((t) => (
+          {dashboardErr && <div className="err" role="alert">Could not load your task summary: {dashboardErr} <button className="btn sm" onClick={loadDashboard}>Retry</button></div>}
+          {!dashboardErr && d?.myTasks.length ? d.myTasks.map((t) => (
             <button key={t._id} className="task" onClick={() => open(t.project._id)}>
               <div className="row"><b className="grow">{t.title}</b><span className={`tag ${t.priority}`}>{t.priority}</span></div>
               <div className="row small muted"><span className="grow">{t.project.name}</span>
                 {t.dueDate && <span className={isLate(t) ? 'late' : ''}>Due {fmtDate(t.dueDate)}</span>}</div>
             </button>
-          )) : dashboardErr ? null : d ? <div className="muted">Nothing assigned to you. Open a project board and pick a task to get started.</div> : <div className="muted" role="status">Loading your tasks…</div>}
+          )) : dashboardErr ? null : d ? <div className="muted">Nothing assigned to you. Open a project board and pick a task to get started.</div> : <div className="muted" role="status">{dashboardLoading ? 'Loading your tasks…' : 'No task summary yet.'}</div>}
         </div>
 
         <div className="col">
@@ -246,7 +249,8 @@ function Board({ project, user, canEdit, isAdmin, socket }) {
 
   const move = async (id, status) => {
     setTasks((ts) => ts.map((t) => (t._id === id ? { ...t, status } : t))); // optimistic
-    try { await api(`/tasks/${id}`, { method: 'PATCH', body: { status } }); } catch (e) { setErr(e.message); load(); }
+    try { await api(`/tasks/${id}`, { method: 'PATCH', body: { status } }); }
+    catch (e) { await load(); setErr(`Could not move task: ${e.message}`); }
   };
   const shown = mineOnly ? tasks.filter((t) => t.assignee?._id === user._id) : tasks;
 
@@ -572,7 +576,7 @@ function App() {
     if (!showNotes && unread) api('/notifications/read', { method: 'POST' }).then(() => setNotes((n) => n.map((x) => ({ ...x, read: true }))));
   };
 
-  if (!ready) return null;
+  if (!ready) return <div className="auth" role="status"><div className="hero"><div style={{ fontWeight: 700, fontSize: 20 }}>DevCollab</div><p>Loading your workspace…</p></div></div>;
   if (!user) return <AuthPage onAuth={setUser} />;
 
   return (
