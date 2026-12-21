@@ -13,11 +13,16 @@ const LANGS = ['javascript', 'typescript', 'python', 'java', 'go', 'rust', 'sql'
 
 async function api(path, { method = 'GET', body } = {}) {
   const token = localStorage.getItem('dc_token');
-  const res = await fetch(`${API}/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`${API}/api${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('Cannot reach the DevCollab server. Check that it is running and try again.');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
   return data;
@@ -104,7 +109,14 @@ function AuthPage({ onAuth }) {
 /* ───────────── Dashboard ───────────── */
 function Dashboard({ user, projects, open, onNew }) {
   const [d, setD] = useState(null);
-  useEffect(() => { api('/dashboard').then(setD).catch(() => {}); }, [projects]);
+  const [dashboardErr, setDashboardErr] = useState('');
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const loadDashboard = useCallback(() => {
+    setDashboardLoading(true);
+    setDashboardErr('');
+    return api('/dashboard').then(setD).catch((e) => setDashboardErr(e.message)).finally(() => setDashboardLoading(false));
+  }, []);
+  useEffect(() => { loadDashboard(); }, [projects, loadDashboard]);
   const hour = new Date().getHours();
   return (
     <div className="page col" style={{ gap: 22 }}>
@@ -116,7 +128,7 @@ function Dashboard({ user, projects, open, onNew }) {
         <button className="btn primary" onClick={onNew}>New project</button>
       </div>
 
-      {d && (
+      {d && !dashboardErr && (
         <div className="grid g4">
           <div className="card stat"><b>{d.stats.todo + d.stats.in_progress + d.stats.review}</b><span className="muted">Open tasks assigned to you</span></div>
           <div className="card stat"><b>{d.stats.in_progress}</b><span className="muted">In progress</span></div>
@@ -128,18 +140,23 @@ function Dashboard({ user, projects, open, onNew }) {
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', alignItems: 'start' }}>
         <div className="card col">
           <h2>My next tasks</h2>
-          {d?.myTasks.length ? d.myTasks.map((t) => (
+          {dashboardErr && <div className="err" role="alert">Could not load your task summary: {dashboardErr} <button className="btn sm" onClick={loadDashboard}>Retry</button></div>}
+          {!dashboardErr && d?.myTasks.length ? d.myTasks.map((t) => (
             <button key={t._id} className="task" onClick={() => open(t.project._id)}>
               <div className="row"><b className="grow">{t.title}</b><span className={`tag ${t.priority}`}>{t.priority}</span></div>
               <div className="row small muted"><span className="grow">{t.project.name}</span>
                 {t.dueDate && <span className={isLate(t) ? 'late' : ''}>Due {fmtDate(t.dueDate)}</span>}</div>
             </button>
-          )) : <div className="muted">Nothing assigned to you. Pick a task on a project board to get started.</div>}
+          )) : dashboardErr ? null : d ? <div className="muted">Nothing assigned to you. Open a project board and pick a task to get started.</div> : <div className="muted" role="status">{dashboardLoading ? 'Loading your tasks…' : 'No task summary yet.'}</div>}
         </div>
 
         <div className="col">
           <h2>Projects</h2>
-          {projects.length === 0 && <div className="card muted">No projects yet. Create one to invite your team.</div>}
+          {projects.length === 0 && <div className="card col">
+            <b>Your workspace starts with a project</b>
+            <div className="muted">Create a project, invite a teammate from its Team tab, then add tasks, snippets, and a discussion.</div>
+            <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={onNew}>Create your first project</button>
+          </div>}
           {projects.map((p) => (
             <button key={p._id} className="card proj" onClick={() => open(p._id)}>
               <div className="row"><h3 className="grow">{p.name}</h3><span className="tag">{p.myRole}</span></div>
@@ -165,26 +182,29 @@ function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onC
     dueDate: task?.dueDate ? task.dueDate.slice(0, 10) : '',
   });
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const canDelete = task && (isAdmin || task.createdBy?._id === userId);
 
   const save = async (e) => {
     e.preventDefault();
+    setBusy(true);
     try {
       await api(task ? `/tasks/${task._id}` : `/projects/${project._id}/tasks`, { method: task ? 'PATCH' : 'POST', body: f });
       onSaved();
-    } catch (e2) { setErr(e2.message); }
+    } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
   };
   const remove = async () => {
     if (!confirm('Delete this task?')) return;
-    try { await api(`/tasks/${task._id}`, { method: 'DELETE' }); onSaved(); } catch (e2) { setErr(e2.message); }
+    setBusy(true);
+    try { await api(`/tasks/${task._id}`, { method: 'DELETE' }); onSaved(); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
   };
 
   return (
     <Modal title={task ? (canEdit ? 'Edit task' : 'Task details') : 'New task'} onClose={onClose}>
       <form className="col" onSubmit={save}>
         {err && <div className="err" role="alert">{err}</div>}
-        <fieldset disabled={!canEdit} style={{ border: 0, padding: 0, margin: 0 }} className="col">
+        <fieldset disabled={!canEdit || busy} style={{ border: 0, padding: 0, margin: 0 }} className="col">
           <Field label="Title"><input value={f.title} onChange={set('title')} required autoFocus /></Field>
           <Field label="Description"><textarea value={f.description} onChange={set('description')} /></Field>
           <div className="row">
@@ -203,8 +223,8 @@ function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onC
         </fieldset>
         {canEdit && (
           <div className="row">
-            <button className="btn primary">{task ? 'Save changes' : 'Create task'}</button>
-            {canDelete && <button type="button" className="btn danger" onClick={remove}>Delete task</button>}
+            <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : task ? 'Save changes' : 'Create task'}</button>
+            {canDelete && <button type="button" className="btn danger" disabled={busy} onClick={remove}>Delete task</button>}
           </div>
         )}
       </form>
@@ -218,14 +238,19 @@ function Board({ project, user, canEdit, isAdmin, socket }) {
   const [mineOnly, setMineOnly] = useState(false);
   const [over, setOver] = useState('');
   const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
 
-  const load = useCallback(() => api(`/projects/${project._id}/tasks`).then(setTasks).catch((e) => setErr(e.message)), [project._id]);
+  const load = useCallback(() => {
+    setLoading(true);
+    return api(`/projects/${project._id}/tasks`).then((data) => { setTasks(data); setErr(''); }).catch((e) => setErr(e.message)).finally(() => setLoading(false));
+  }, [project._id]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(socket, 'task:changed', (e) => e.projectId === project._id && load());
 
   const move = async (id, status) => {
     setTasks((ts) => ts.map((t) => (t._id === id ? { ...t, status } : t))); // optimistic
-    try { await api(`/tasks/${id}`, { method: 'PATCH', body: { status } }); } catch (e) { setErr(e.message); load(); }
+    try { await api(`/tasks/${id}`, { method: 'PATCH', body: { status } }); }
+    catch (e) { await load(); setErr(`Could not move task: ${e.message}`); }
   };
   const shown = mineOnly ? tasks.filter((t) => t.assignee?._id === user._id) : tasks;
 
@@ -234,7 +259,7 @@ function Board({ project, user, canEdit, isAdmin, socket }) {
       <div className="row wrap" style={{ marginBottom: 14 }}>
         <label className="row small"><input type="checkbox" style={{ width: 'auto' }} checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Only my tasks</label>
         <span className="grow" />
-        {err && <span className="err">{err}</span>}
+        {err && <span className="err" role="alert">{err} <button className="btn sm" onClick={load}>Retry</button></span>}
         {canEdit && <button className="btn primary" onClick={() => setModal({})}>New task</button>}
       </div>
       <div className="board">
@@ -258,11 +283,13 @@ function Board({ project, user, canEdit, isAdmin, socket }) {
                   </div>
                 </button>
               ))}
+              {!loading && col.length === 0 && <div className="small muted" style={{ padding: '8px 2px' }}>{mineOnly ? 'No matching tasks.' : 'No tasks here yet.'}</div>}
               {canEdit && <button className="btn sm" onClick={() => setModal({ status: key })}>Add task</button>}
             </div>
           );
         })}
       </div>
+      {loading && <div className="small muted" role="status" style={{ marginTop: 8 }}>Loading tasks…</div>}
       {modal && <TaskModal project={project} task={modal.task} defaultStatus={modal.status} canEdit={canEdit} isAdmin={isAdmin} userId={user._id}
         onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
     </>
@@ -276,28 +303,40 @@ function Snippets({ project, user, canEdit, isAdmin, socket }) {
   const [f, setF] = useState({ title: '', language: 'javascript', description: '', code: '' });
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
-  const load = useCallback(() => api(`/projects/${project._id}/snippets`).then(setList).catch((e) => setErr(e.message)), [project._id]);
+  const load = useCallback(() => {
+    setLoading(true);
+    return api(`/projects/${project._id}/snippets`).then((data) => { setList(data); setErr(''); }).catch((e) => setErr(e.message)).finally(() => setLoading(false));
+  }, [project._id]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(socket, 'snippet:changed', (e) => e.projectId === project._id && load());
 
   const save = async (e) => {
     e.preventDefault();
+    setSaving(true);
     try { await api(`/projects/${project._id}/snippets`, { method: 'POST', body: f }); setOpen(false); setF({ title: '', language: 'javascript', description: '', code: '' }); load(); }
-    catch (e2) { setErr(e2.message); }
+    catch (e2) { setErr(e2.message); } finally { setSaving(false); }
   };
-  const copy = async (s) => { await navigator.clipboard?.writeText(s.code); setCopied(s._id); setTimeout(() => setCopied(''), 1500); };
+  const copy = async (s) => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
+      await navigator.clipboard.writeText(s.code);
+      setCopied(s._id); setTimeout(() => setCopied(''), 1500);
+    } catch (e) { setErr(e.message || 'Could not copy this snippet.'); }
+  };
   const remove = async (s) => { if (confirm(`Delete "${s.title}"?`)) { await api(`/snippets/${s._id}`, { method: 'DELETE' }).catch((e) => setErr(e.message)); load(); } };
 
   return (
     <>
       <div className="row" style={{ marginBottom: 14 }}>
-        <span className="grow muted">{list.length} shared snippet{list.length === 1 ? '' : 's'}</span>
-        {err && <span className="err">{err}</span>}
+        <span className="grow muted">{loading ? 'Loading snippets…' : `${list.length} shared snippet${list.length === 1 ? '' : 's'}`}</span>
+        {err && <span className="err" role="alert">{err} <button className="btn sm" onClick={load}>Retry</button></span>}
         {canEdit && <button className="btn primary" onClick={() => setOpen(true)}>Share snippet</button>}
       </div>
-      {list.length === 0 && <div className="card muted">No snippets yet. Share a helper, query or config your team keeps reaching for.</div>}
+      {!loading && !err && list.length === 0 && <div className="card muted">No snippets yet. Share a helper, query or config your team keeps reaching for.</div>}
       <div className="grid g3" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(380px,1fr))' }}>
         {list.map((s) => (
           <div key={s._id} className="card col">
@@ -322,7 +361,7 @@ function Snippets({ project, user, canEdit, isAdmin, socket }) {
               <Field label="What is it for? (optional)"><input value={f.description} onChange={set('description')} /></Field>
             </div>
             <Field label="Code"><textarea value={f.code} onChange={set('code')} required style={{ fontFamily: 'var(--mono)', minHeight: 180 }} spellCheck={false} /></Field>
-            <button className="btn primary">Share snippet</button>
+            <button className="btn primary" disabled={saving}>{saving ? 'Sharing…' : 'Share snippet'}</button>
           </form>
         </Modal>
       )}
@@ -335,24 +374,31 @@ function Discussion({ project, user, canEdit, socket }) {
   const [msgs, setMsgs] = useState([]);
   const [text, setText] = useState('');
   const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
   const end = useRef(null);
   const add = (m) => setMsgs((prev) => (prev.some((x) => x._id === m._id) ? prev : [...prev, m]));
 
-  useEffect(() => { api(`/projects/${project._id}/messages`).then(setMsgs).catch((e) => setErr(e.message)); }, [project._id]);
+  useEffect(() => {
+    setLoading(true);
+    api(`/projects/${project._id}/messages`).then(setMsgs).catch((e) => setErr(e.message)).finally(() => setLoading(false));
+  }, [project._id]);
   useSocketEvent(socket, 'message:new', (e) => e.projectId === project._id && add(e.message));
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs]);
 
   const send = async (e) => {
     e.preventDefault();
-    if (!text.trim()) return;
-    try { const m = await api(`/projects/${project._id}/messages`, { method: 'POST', body: { text } }); add(m); setText(''); setErr(''); }
-    catch (e2) { setErr(e2.message); }
+    if (!text.trim() || sending) return;
+    setSending(true);
+    try { const m = await api(`/projects/${project._id}/messages`, { method: 'POST', body: { text: text.trim() } }); add(m); setText(''); setErr(''); }
+    catch (e2) { setErr(e2.message); } finally { setSending(false); }
   };
 
   return (
     <div className="card chat">
       <div className="msgs" aria-live="polite">
-        {msgs.length === 0 && <div className="muted">Start the conversation. Messages reach everyone on the project instantly.</div>}
+        {loading && <div className="muted" role="status">Loading discussion…</div>}
+        {!loading && !err && msgs.length === 0 && <div className="muted">Start the conversation. Messages reach everyone on the project instantly.</div>}
         {msgs.map((m) => (
           <div key={m._id} className={`row msg ${m.author._id === user._id ? 'me' : ''}`} style={{ alignItems: 'flex-start' }}>
             <Avatar u={m.author} />
@@ -364,11 +410,14 @@ function Discussion({ project, user, canEdit, socket }) {
         ))}
         <div ref={end} />
       </div>
-      {err && <div className="err" style={{ marginBottom: 8 }}>{err}</div>}
+      {err && <div className="err" role="alert" style={{ marginBottom: 8 }}>{err} <button className="btn sm" onClick={() => {
+        setErr(''); setLoading(true);
+        api(`/projects/${project._id}/messages`).then(setMsgs).catch((e) => setErr(e.message)).finally(() => setLoading(false));
+      }}>Retry</button></div>}
       {canEdit ? (
         <form className="row" onSubmit={send}>
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message the team" maxLength={2000} aria-label="Message" />
-          <button className="btn primary">Send</button>
+          <button className="btn primary" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</button>
         </form>
       ) : <div className="muted small">Viewers can read the discussion but not post.</div>}
     </div>
@@ -380,8 +429,12 @@ function Team({ project, user, role, reload, leave }) {
   const [email, setEmail] = useState('');
   const [newRole, setNewRole] = useState('member');
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const isAdmin = RANK[role] >= RANK.admin;
-  const run = async (fn) => { try { setErr(''); await fn(); reload(); } catch (e) { setErr(e.message); } };
+  const run = async (fn) => {
+    setBusy(true);
+    try { setErr(''); await fn(); await reload(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
 
   return (
     <div className="col" style={{ maxWidth: 720 }}>
@@ -390,7 +443,7 @@ function Team({ project, user, role, reload, leave }) {
         <form className="card row wrap" onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`/projects/${project._id}/members`, { method: 'POST', body: { email, role: newRole } }); setEmail(''); }); }}>
           <div className="grow" style={{ minWidth: 200 }}><Field label="Invite by email"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="teammate@company.com" /></Field></div>
           <Field label="Role"><select value={newRole} onChange={(e) => setNewRole(e.target.value)}><option>viewer</option><option>member</option>{role === 'owner' && <option>admin</option>}</select></Field>
-          <button className="btn primary" style={{ alignSelf: 'flex-end' }}>Add to team</button>
+          <button className="btn primary" style={{ alignSelf: 'flex-end' }} disabled={busy}>{busy ? 'Updating…' : 'Add to team'}</button>
         </form>
       )}
       <div className="card col">
@@ -399,13 +452,13 @@ function Team({ project, user, role, reload, leave }) {
             <Avatar u={u} size={34} />
             <div className="grow"><b>{u.name}{u._id === user._id && ' (you)'}</b><div className="small muted">{u.email}</div></div>
             {isAdmin && r !== 'owner' ? (
-              <select style={{ width: 120 }} value={r} aria-label={`Role for ${u.name}`} disabled={r === 'admin' && role !== 'owner'}
+              <select style={{ width: 120 }} value={r} aria-label={`Role for ${u.name}`} disabled={busy || (r === 'admin' && role !== 'owner')}
                 onChange={(e) => run(() => api(`/projects/${project._id}/members/${u._id}`, { method: 'PATCH', body: { role: e.target.value } }))}>
                 <option>viewer</option><option>member</option>{role === 'owner' && <option>admin</option>}{r === 'admin' && role !== 'owner' && <option>admin</option>}
               </select>
             ) : <span className="tag">{r}</span>}
             {r !== 'owner' && (isAdmin || u._id === user._id) && (
-              <button className="btn sm danger" onClick={() => confirm(u._id === user._id ? 'Leave this project?' : `Remove ${u.name}?`) &&
+              <button className="btn sm danger" disabled={busy} onClick={() => confirm(u._id === user._id ? 'Leave this project?' : `Remove ${u.name}?`) &&
                 run(async () => { await api(`/projects/${project._id}/members/${u._id}`, { method: 'DELETE' }); if (u._id === user._id) leave(); })}>
                 {u._id === user._id ? 'Leave' : 'Remove'}
               </button>
@@ -438,7 +491,7 @@ function ProjectPage({ id, user, socket, onGone, refreshProjects }) {
   useSocketEvent(socket, 'project:changed', (e) => e.projectId === id && load());
   useSocketEvent(socket, 'task:changed', (e) => e.projectId === id && load());
 
-  if (err) return <div className="page"><div className="err">{err}</div><button className="btn" style={{ marginTop: 12 }} onClick={onGone}>Back to dashboard</button></div>;
+  if (err) return <div className="page"><div className="err" role="alert">Could not open this project: {err}</div><div className="row" style={{ marginTop: 12 }}><button className="btn" onClick={load}>Try again</button><button className="btn" onClick={onGone}>Back to dashboard</button></div></div>;
   if (!project) return <div className="page muted">Loading project…</div>;
 
   const role = project.myRole;
@@ -471,7 +524,7 @@ function ProjectPage({ id, user, socket, onGone, refreshProjects }) {
       {tab === 'board' && <Board project={project} user={user} canEdit={canEdit} isAdmin={isAdmin} socket={socket} />}
       {tab === 'snippets' && <Snippets project={project} user={user} canEdit={canEdit} isAdmin={isAdmin} socket={socket} />}
       {tab === 'chat' && <Discussion project={project} user={user} canEdit={canEdit} socket={socket} />}
-      {tab === 'team' && <Team project={project} user={user} role={role} reload={() => { load(); refreshProjects(); }} leave={() => { refreshProjects(); onGone(); }} />}
+      {tab === 'team' && <Team project={project} user={user} role={role} reload={() => Promise.all([load(), refreshProjects()])} leave={() => { refreshProjects(); onGone(); }} />}
     </div>
   );
 }
@@ -482,13 +535,19 @@ function App() {
   const [ready, setReady] = useState(false);
   const [view, setView] = useState({ page: 'dashboard' });
   const [projects, setProjects] = useState([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsErr, setProjectsErr] = useState('');
   const [notes, setNotes] = useState([]);
   const [toasts, setToasts] = useState([]);
   const [socket, setSocket] = useState(null);
   const [showNew, setShowNew] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
 
-  const loadProjects = useCallback(() => api('/projects').then(setProjects).catch(() => {}), []);
+  const loadProjects = useCallback(() => {
+    setProjectsLoading(true);
+    setProjectsErr('');
+    return api('/projects').then(setProjects).catch((e) => setProjectsErr(e.message)).finally(() => setProjectsLoading(false));
+  }, []);
 
   useEffect(() => {
     if (!localStorage.getItem('dc_token')) return setReady(true);
@@ -517,7 +576,7 @@ function App() {
     if (!showNotes && unread) api('/notifications/read', { method: 'POST' }).then(() => setNotes((n) => n.map((x) => ({ ...x, read: true }))));
   };
 
-  if (!ready) return null;
+  if (!ready) return <div className="auth" role="status"><div className="hero"><div style={{ fontWeight: 700, fontSize: 20 }}>DevCollab</div><p>Loading your workspace…</p></div></div>;
   if (!user) return <AuthPage onAuth={setUser} />;
 
   return (
@@ -526,6 +585,9 @@ function App() {
         <div className="brand">DevCollab</div>
         <button className={`nav ${view.page === 'dashboard' ? 'on' : ''}`} onClick={() => setView({ page: 'dashboard' })}>Dashboard</button>
         <div className="label">Projects</div>
+        {projectsLoading && <div className="nav small muted" role="status">Loading projects…</div>}
+        {!projectsLoading && projectsErr && <div className="nav small err" role="alert">Projects unavailable. Use Dashboard to retry.</div>}
+        {!projectsLoading && !projectsErr && projects.length === 0 && <div className="nav small muted">No projects yet</div>}
         {projects.map((p) => (
           <button key={p._id} className={`nav ${view.id === p._id ? 'on' : ''}`} onClick={() => setView({ page: 'project', id: p._id })}>
             <span className="grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
@@ -559,6 +621,8 @@ function App() {
           <button className="btn sm" onClick={logout}>Sign out</button>
         </header>
 
+        {projectsErr && <div className="page" style={{ paddingBottom: 0 }}><div className="err" role="alert">Could not load projects: {projectsErr} <button className="btn sm" onClick={loadProjects}>Retry</button></div></div>}
+
         {view.page === 'dashboard'
           ? <Dashboard user={user} projects={projects} open={(id) => setView({ page: 'project', id })} onNew={() => setShowNew(true)} />
           : <ProjectPage key={view.id} id={view.id} user={user} socket={socket} refreshProjects={loadProjects} onGone={() => { setView({ page: 'dashboard' }); loadProjects(); }} />}
@@ -573,9 +637,11 @@ function App() {
 function NewProject({ onClose, onCreated }) {
   const [f, setF] = useState({ name: '', description: '' });
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
-    try { onCreated(await api('/projects', { method: 'POST', body: f })); } catch (e2) { setErr(e2.message); }
+    setBusy(true);
+    try { onCreated(await api('/projects', { method: 'POST', body: f })); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
   };
   return (
     <Modal title="New project" onClose={onClose}>
@@ -583,7 +649,7 @@ function NewProject({ onClose, onCreated }) {
         {err && <div className="err" role="alert">{err}</div>}
         <Field label="Project name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required autoFocus /></Field>
         <Field label="Description (optional)"><textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-        <button className="btn primary">Create project</button>
+        <button className="btn primary" disabled={busy}>{busy ? 'Creating…' : 'Create project'}</button>
       </form>
     </Modal>
   );
