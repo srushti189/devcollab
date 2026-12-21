@@ -15,6 +15,7 @@ const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/devcollab';
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+if (!process.env.JWT_SECRET) console.warn('Warning: JWT_SECRET is not set in server/.env, using an insecure default.');
 
 /* ───────────── Models ───────────── */
 const { Schema, model } = mongoose;
@@ -125,6 +126,11 @@ async function access(projectId, userId, min = 'viewer') {
 const needRole = (min) => h(async (req, res, next) => {
   Object.assign(req, await access(req.params.id, req.user.id, min));
   next();
+});
+
+/* ───────────── Health check ───────────── */
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' });
 });
 
 /* ───────────── Auth routes ───────────── */
@@ -336,6 +342,19 @@ app.use((err, req, res, _next) => {
   res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong on the server' });
 });
 
-mongoose.connect(MONGO_URI)
-  .then(() => server.listen(PORT, () => console.log(`DevCollab API on :${PORT}`)))
-  .catch((e) => { console.error('MongoDB connection failed:', e.message); process.exit(1); });
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Stop the other app or set PORT in server/.env.`);
+  else console.error('Server error:', e.message);
+  process.exit(1);
+});
+
+mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 5000 })
+  .then(() => {
+    console.log('MongoDB connected');
+    server.listen(PORT, () => console.log(`DevCollab API on http://localhost:${PORT}`));
+  })
+  .catch((e) => {
+    console.error('MongoDB connection failed:', e.message);
+    console.error(`Check that MongoDB is running and MONGO_URI in server/.env is correct (now: ${MONGO_URI}).`);
+    process.exit(1);
+  });
