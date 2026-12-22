@@ -97,3 +97,39 @@ If startup fails with `MongoDB connection failed`, make sure MongoDB is running 
 3. Invite another registered user.
 4. Add and assign tasks.
 5. Share snippets and discussion messages.
+
+## Test accounts
+
+Use these accounts to test project roles and permissions. All passwords meet the application's minimum password length of six characters.
+
+| Account | Name | Email | Password | Project role |
+| --- | --- | --- | --- | --- |
+| Owner | Maya Owner | maya.owner@example.com | OwnerPass123 | Owner |
+| Admin | Alex Admin | alex.admin@example.com | AdminPass123 | Admin |
+| Member | Sam Member | sam.member@example.com | MemberPass123 | Member |
+| Viewer | Vera Viewer | vera.viewer@example.com | ViewerPass123 | Viewer |
+
+Create the project with Maya Owner, then invite the other accounts from the project's **Team** tab. Use the project role of each account to verify the permissions below.
+
+## Project roles and permissions
+
+| Action | Viewer | Member | Admin | Owner |
+| --- | --- | --- | --- | --- |
+| View project, tasks, snippets, and discussion | Yes | Yes | Yes | Yes |
+| Create and edit tasks | No | Yes | Yes | Yes |
+| Share snippets | No | Yes | Yes | Yes |
+| Post discussion messages | No | Yes | Yes | Yes |
+| Add or remove team members | No | No | Yes | Yes |
+| Change team member roles | No | No | Limited | Yes |
+| Promote members to admin | No | No | No | Yes |
+| Delete another user's tasks or snippets | No | No | Yes | Yes |
+| Delete the project | No | No | No | Yes |
+
+Role notes:
+
+- A project must have an owner.
+- The owner cannot be removed or have its role changed.
+- Multiple users can be admins.
+- Admins can manage team members, but only the owner can add or promote users to admin.
+- Members can create and edit tasks, share snippets, and post messages.
+- Viewers can read project content but cannot post or edit project content.
