@@ -250,6 +250,16 @@ app.delete('/api/projects/:id/members/:userId', auth, h(async (req, res) => {
 /* ───────────── Tasks ───────────── */
 const taskPop = (q) => q.populate('assignee', 'name color').populate('createdBy', 'name');
 
+function validateTaskAssignee(project, assignee, actorRole, existingAssignee) {
+  if (!assignee) return;
+  const member = project.members.find((m) => String(m.user._id) === assignee);
+  if (!member) throw fail(400, 'Assignee must be on the team');
+  if (String(existingAssignee || '') === String(assignee)) return;
+  if (actorRole === 'member' && ['admin', 'owner'].includes(member.role)) {
+    throw fail(403, 'Members cannot assign tasks to admins or the owner');
+  }
+}
+
 app.get('/api/projects/:id/tasks', auth, needRole('viewer'), h(async (req, res) => {
   res.json(await taskPop(Task.find({ project: req.project._id }).sort('-createdAt')));
 }));
@@ -257,7 +267,7 @@ app.get('/api/projects/:id/tasks', auth, needRole('viewer'), h(async (req, res) 
 app.post('/api/projects/:id/tasks', auth, needRole('member'), h(async (req, res) => {
   const { title, description, priority, assignee, dueDate, status } = req.body;
   if (!title?.trim()) throw fail(400, 'Task title is required');
-  if (assignee && !req.project.members.some((m) => String(m.user._id) === assignee)) throw fail(400, 'Assignee must be on the team');
+  validateTaskAssignee(req.project, assignee, req.role);
   const t = await Task.create({ project: req.project._id, title, description, priority, status, assignee: assignee || null, dueDate: validateDueDate(dueDate), createdBy: req.user.id });
   if (assignee) await notify([assignee], `New task assigned: "${t.title}" in ${req.project.name}`, req.project._id, req.user.id);
   emitProject(req.project._id, 'task:changed');
@@ -267,12 +277,12 @@ app.post('/api/projects/:id/tasks', auth, needRole('member'), h(async (req, res)
 app.patch('/api/tasks/:taskId', auth, h(async (req, res) => {
   const task = await Task.findById(req.params.taskId);
   if (!task) throw fail(404, 'Task not found');
-  const { project } = await access(task.project, req.user.id, 'member');
+  const { project, role } = await access(task.project, req.user.id, 'member');
   const before = { assignee: String(task.assignee || ''), status: task.status };
   if ('dueDate' in req.body) task.dueDate = validateDueDate(req.body.dueDate);
   for (const k of ['title', 'description', 'priority', 'status']) if (k in req.body) task[k] = req.body[k] || task[k];
   if ('assignee' in req.body) {
-    if (req.body.assignee && !project.members.some((m) => String(m.user._id) === req.body.assignee)) throw fail(400, 'Assignee must be on the team');
+    validateTaskAssignee(project, req.body.assignee, role, task.assignee);
     task.assignee = req.body.assignee || null;
   }
   await task.save();

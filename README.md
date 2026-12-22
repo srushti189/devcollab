@@ -133,3 +133,5 @@ Role notes:
 - Admins can manage team members, but only the owner can add or promote users to admin.
 - Members can create and edit tasks, share snippets, and post messages.
 - Viewers can read project content but cannot post or edit project content.
+- Members cannot assign tasks to admins or the owner.
+- Admins and the owner can assign tasks to the owner.

@@ -175,7 +175,7 @@ function Dashboard({ user, projects, open, onNew }) {
 }
 
 /* ───────────── Board (tasks) ───────────── */
-function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onClose, onSaved }) {
+function TaskModal({ project, task, role, canEdit, isAdmin, userId, defaultStatus, onClose, onSaved }) {
   const [f, setF] = useState({
     title: task?.title || '', description: task?.description || '', priority: task?.priority || 'medium',
     status: task?.status || defaultStatus || 'todo', assignee: task?.assignee?._id || '',
@@ -185,6 +185,10 @@ function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onC
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const canDelete = task && (isAdmin || task.createdBy?._id === userId);
+  const currentAssignee = project.members.find((m) => m.user._id === f.assignee);
+  const allowedAssignees = project.members.filter((m) =>
+    role !== 'member' || (m.role !== 'admin' && m.role !== 'owner')
+  );
 
   const save = async (e) => {
     e.preventDefault();
@@ -215,7 +219,9 @@ function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onC
             <Field label="Assignee">
               <select value={f.assignee} onChange={set('assignee')}>
                 <option value="">Unassigned</option>
-                {project.members.map((m) => <option key={m.user._id} value={m.user._id}>{m.user.name}</option>)}
+                {role === 'member' && currentAssignee && ['admin', 'owner'].includes(currentAssignee.role) &&
+                  <option value={currentAssignee.user._id} disabled>{currentAssignee.user.name} (current)</option>}
+                {allowedAssignees.map((m) => <option key={m.user._id} value={m.user._id}>{m.user.name}</option>)}
               </select>
             </Field>
             <Field label="Due date"><input type="date" min="2026-12-22" value={f.dueDate} onChange={set('dueDate')} /></Field>
@@ -232,7 +238,7 @@ function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onC
   );
 }
 
-function Board({ project, user, canEdit, isAdmin, socket }) {
+function Board({ project, user, role, canEdit, isAdmin, socket }) {
   const [tasks, setTasks] = useState([]);
   const [modal, setModal] = useState(null); // { task?, status? }
   const [mineOnly, setMineOnly] = useState(false);
@@ -290,7 +296,7 @@ function Board({ project, user, canEdit, isAdmin, socket }) {
         })}
       </div>
       {loading && <div className="small muted" role="status" style={{ marginTop: 8 }}>Loading tasks…</div>}
-      {modal && <TaskModal project={project} task={modal.task} defaultStatus={modal.status} canEdit={canEdit} isAdmin={isAdmin} userId={user._id}
+      {modal && <TaskModal project={project} task={modal.task} role={role} defaultStatus={modal.status} canEdit={canEdit} isAdmin={isAdmin} userId={user._id}
         onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
     </>
   );
@@ -521,7 +527,7 @@ function ProjectPage({ id, user, socket, onGone, refreshProjects }) {
       <div className="tabs" role="tablist">
         {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      {tab === 'board' && <Board project={project} user={user} canEdit={canEdit} isAdmin={isAdmin} socket={socket} />}
+      {tab === 'board' && <Board project={project} user={user} role={role} canEdit={canEdit} isAdmin={isAdmin} socket={socket} />}
       {tab === 'snippets' && <Snippets project={project} user={user} canEdit={canEdit} isAdmin={isAdmin} socket={socket} />}
       {tab === 'chat' && <Discussion project={project} user={user} canEdit={canEdit} socket={socket} />}
       {tab === 'team' && <Team project={project} user={user} role={role} reload={() => Promise.all([load(), refreshProjects()])} leave={() => { refreshProjects(); onGone(); }} />}
