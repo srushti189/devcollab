@@ -218,7 +218,7 @@ function TaskModal({ project, task, canEdit, isAdmin, userId, defaultStatus, onC
                 {project.members.map((m) => <option key={m.user._id} value={m.user._id}>{m.user.name}</option>)}
               </select>
             </Field>
-            <Field label="Due date"><input type="date" value={f.dueDate} onChange={set('dueDate')} /></Field>
+            <Field label="Due date"><input type="date" min="2026-12-22" value={f.dueDate} onChange={set('dueDate')} /></Field>
           </div>
         </fieldset>
         {canEdit && (

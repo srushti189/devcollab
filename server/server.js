@@ -15,7 +15,21 @@ const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/devcollab';
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+const MIN_DUE_DATE = '2026-12-22';
 if (!process.env.JWT_SECRET) console.warn('Warning: JWT_SECRET is not set in server/.env, using an insecure default.');
+
+function validateDueDate(dueDate) {
+  if (!dueDate) return null;
+  if (typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    throw fail(400, 'Due date must use YYYY-MM-DD format');
+  }
+  const parsed = new Date(`${dueDate}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dueDate) {
+    throw fail(400, 'Due date is invalid');
+  }
+  if (dueDate < MIN_DUE_DATE) throw fail(400, `Due date cannot be before ${MIN_DUE_DATE}`);
+  return dueDate;
+}
 
 /* ───────────── Models ───────────── */
 const { Schema, model } = mongoose;
@@ -194,6 +208,7 @@ app.delete('/api/projects/:id', auth, needRole('owner'), h(async (req, res) => {
 app.post('/api/projects/:id/members', auth, needRole('admin'), h(async (req, res) => {
   const { email, role = 'member' } = req.body;
   if (!['viewer', 'member', 'admin'].includes(role)) throw fail(400, 'Choose viewer, member or admin');
+  if (role === 'admin' && req.role !== 'owner') throw fail(403, 'Only the owner can add admins');
   const user = await User.findOne({ email: (email || '').toLowerCase() });
   if (!user) throw fail(404, 'No user with that email. Ask them to sign up first.');
   if (req.project.members.some((m) => String(m.user._id) === String(user._id))) throw fail(409, 'Already on the team');
@@ -243,7 +258,7 @@ app.post('/api/projects/:id/tasks', auth, needRole('member'), h(async (req, res)
   const { title, description, priority, assignee, dueDate, status } = req.body;
   if (!title?.trim()) throw fail(400, 'Task title is required');
   if (assignee && !req.project.members.some((m) => String(m.user._id) === assignee)) throw fail(400, 'Assignee must be on the team');
-  const t = await Task.create({ project: req.project._id, title, description, priority, status, assignee: assignee || null, dueDate: dueDate || null, createdBy: req.user.id });
+  const t = await Task.create({ project: req.project._id, title, description, priority, status, assignee: assignee || null, dueDate: validateDueDate(dueDate), createdBy: req.user.id });
   if (assignee) await notify([assignee], `New task assigned: "${t.title}" in ${req.project.name}`, req.project._id, req.user.id);
   emitProject(req.project._id, 'task:changed');
   res.status(201).json(await taskPop(Task.findById(t._id)));
@@ -254,7 +269,8 @@ app.patch('/api/tasks/:taskId', auth, h(async (req, res) => {
   if (!task) throw fail(404, 'Task not found');
   const { project } = await access(task.project, req.user.id, 'member');
   const before = { assignee: String(task.assignee || ''), status: task.status };
-  for (const k of ['title', 'description', 'priority', 'status', 'dueDate']) if (k in req.body) task[k] = req.body[k] || (k === 'dueDate' ? null : task[k]);
+  if ('dueDate' in req.body) task.dueDate = validateDueDate(req.body.dueDate);
+  for (const k of ['title', 'description', 'priority', 'status']) if (k in req.body) task[k] = req.body[k] || task[k];
   if ('assignee' in req.body) {
     if (req.body.assignee && !project.members.some((m) => String(m.user._id) === req.body.assignee)) throw fail(400, 'Assignee must be on the team');
     task.assignee = req.body.assignee || null;
